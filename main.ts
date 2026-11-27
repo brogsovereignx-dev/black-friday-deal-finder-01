@@ -16,7 +16,7 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-frontend.ts';
@@ -35,4 +35,28 @@ if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), joi
 writeFileSync(
   join(out, 'dossier.json'),
   buildDossier(out, { text_max_bytes: 163840, screenshots: { max: 4, max_bytes: 262144 }, app_max_files: 993, app_max_bytes: 16777216 }),
+);
+
+// Post-build validation, written for this entry: refuse a silent broken
+// build instead of handing in an output nobody checked. It reads the
+// built output back and fails loudly when anything is missing, then
+// prints the build summary the builder checks by eye.
+const fail = (msg: string): never => { throw new Error(`DealHound build check failed: ${msg}`); };
+const indexPath = join(out, 'app', 'index.html');
+if (!existsSync(indexPath)) fail('app/index.html is missing from the output');
+const shotFiles = readdirSync(join(out, 'screenshots')).filter((f) => /\.(png|jpe?g)$/i.test(f));
+if (shotFiles.length !== 4) fail(`expected 4 screenshots, found ${shotFiles.length}`);
+const dossierPath = join(out, 'dossier.json');
+const dossier = JSON.parse(readFileSync(dossierPath, 'utf8'));
+if (typeof dossier !== 'object' || dossier === null) fail('dossier.json did not parse as an object');
+const dataText = readFileSync(join(here, 'app', 'data.js'), 'utf8');
+const dealPrices = [...dataText.matchAll(/price:\s*([0-9.]+),\s*was:\s*([0-9.]+)/g)];
+if (dealPrices.length === 0) fail('no deals with a sale and usual price found in app/data.js');
+const totalSaving = dealPrices.reduce((sum, m) => sum + (Number(m[2]) - Number(m[1])), 0);
+const discounts = dealPrices.map((m) => 1 - Number(m[1]) / Number(m[2]));
+const steepest = Math.max(...discounts);
+console.log(
+  `DealHound built: ${dealPrices.length} deals, $${totalSaving.toFixed(2)} total saving, ` +
+  `steepest cut ${(steepest * 100).toFixed(0)}% off, ${shotFiles.length} screenshots, ` +
+  `dossier ${statSync(dossierPath).size} bytes -> ${out}`,
 );
